@@ -2,7 +2,7 @@
 
 Backend foundation for the Pixel Breeders File Manager technical assessment.
 
-## Phase 5 Status
+## Phase 6 Status
 
 This repository currently contains:
 
@@ -18,9 +18,10 @@ This repository currently contains:
 - UUID-based object key generation that never uses original filenames as storage paths.
 - File metadata models for uploaded assets and versions.
 - Authenticated validated upload endpoint at `POST /api/files/`.
+- Authenticated file list, detail, streaming download, inline preview, and soft delete endpoints under `/api/files/`.
 - Backend tests using pytest and pytest-django.
 
-File listing, download, preview, deletion, Redis caching, React, and frontend screens are intentionally deferred to later phases.
+Redis caching, React, and frontend screens are intentionally deferred to later phases.
 
 ## Quick Start
 
@@ -47,7 +48,7 @@ Start the infrastructure:
 docker compose up --build
 ```
 
-Start the backend, PostgreSQL, and MinIO services needed for upload:
+Start the backend, PostgreSQL, and MinIO services needed for file workflows:
 
 ```powershell
 docker compose up --build backend postgres minio minio-init
@@ -182,10 +183,15 @@ Invalid login attempts return a generic error. Password hashes, staff flags, per
 
 ### Files
 
-File upload requires an authenticated Django session and CSRF protection for browser clients. Upload requests must use `multipart/form-data` with a single `file` field.
+File endpoints require an authenticated Django session. Unsafe browser requests also require CSRF protection. Upload requests must use `multipart/form-data` with a single `file` field.
 
 ```http
+GET /api/files/
 POST /api/files/
+GET /api/files/{id}/
+GET /api/files/{id}/download/
+GET /api/files/{id}/preview/
+DELETE /api/files/{id}/
 ```
 
 Successful uploads return metadata for the created file and its first version:
@@ -212,6 +218,26 @@ Successful uploads return metadata for the created file and its first version:
 
 The upload API accepts `.png`, `.jpg`, `.pdf`, and `.txt` files up to `MAX_UPLOAD_SIZE_MB` and performs extension, MIME, empty-file, size, and basic content-signature checks. Responses never expose MinIO credentials, bucket URLs, public URLs, or internal storage keys.
 
+File list and detail responses expose metadata only:
+
+```json
+{
+  "id": "file-asset-uuid",
+  "original_filename": "report.pdf",
+  "mime_type": "application/pdf",
+  "size": 12345,
+  "current_version_number": 1,
+  "uploaded_at": "2026-06-25T00:00:00Z",
+  "updated_at": "2026-06-25T00:00:00Z"
+}
+```
+
+`GET /api/files/` returns a JSON array of the current user's non-deleted files. `GET /api/files/{id}/` returns one owned, non-deleted file or `404`.
+
+`GET /api/files/{id}/download/` streams the current version through Django with `Content-Disposition: attachment`. `GET /api/files/{id}/preview/` streams supported PNG, JPG, PDF, and TXT files inline with `Content-Disposition: inline`. Unsupported preview types return `415`.
+
+`DELETE /api/files/{id}/` soft-deletes the current user's file and returns `204 No Content`. Deleted files are hidden from list/detail/download/preview/delete. Cross-user, missing, and deleted files return `404` where possible to avoid leaking existence.
+
 ## Backend Storage Service
 
 The backend contains an internal storage abstraction at `files.services.storage`.
@@ -219,8 +245,9 @@ It builds S3-compatible clients lazily, reads MinIO settings from environment
 variables, and exposes helpers for bucket access checks, UUID-based key
 generation, object upload, streaming reads, deletion, and metadata reads.
 
-The upload endpoint uses this storage service internally. The MinIO bucket
-remains private, and this phase does not generate presigned URLs.
+The file endpoints use this storage service internally. The MinIO bucket
+remains private, downloads and previews stream through Django, and this phase
+does not generate presigned URLs.
 
 ## Backend Development Commands
 
@@ -268,7 +295,8 @@ docker compose run --rm backend pytest files/tests
 
 ## Current Limitations
 
-- File upload exists; listing, download, deletion, and preview do not yet.
+- File upload, listing, detail, streaming download, inline preview, and soft delete exist.
+- Version upload/history and expiring access URLs do not yet exist.
 - No Redis cache integration yet.
 - No React application yet.
 

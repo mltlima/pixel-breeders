@@ -236,9 +236,3 @@ def test_cleanup_failure_after_database_error_still_returns_generic_500(
     assert len(delete_attempts) == 1
     assert FileAsset.objects.count() == 0
     assert FileVersion.objects.count() == 0
-
-
-def test_get_files_collection_is_not_implemented_in_phase_5(client):
-    response = client.get("/api/files/", HTTP_HOST="localhost")
-
-    assert response.status_code == 405

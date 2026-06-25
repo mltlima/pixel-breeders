@@ -1,0 +1,361 @@
+import json
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from files.models import FileAsset, FileVersion
+from files.services import storage
+from files.services import streaming
+
+
+pytestmark = pytest.mark.django_db
+
+
+def create_user(email="person@example.com"):
+    return get_user_model().objects.create_user(
+        email=email,
+        password="strong-passphrase-123",
+    )
+
+
+def create_file_asset(
+    user,
+    *,
+    name="report.pdf",
+    mime_type="application/pdf",
+    size=17,
+    deleted=False,
+    deleted_by=None,
+):
+    storage_key = f"files/{uuid4()}/versions/{uuid4()}/{uuid4()}.bin"
+    asset = FileAsset.objects.create(
+        user=user,
+        original_filename=name,
+        current_storage_key=storage_key,
+        current_mime_type=mime_type,
+        current_size=size,
+        current_version_number=1,
+        is_deleted=deleted,
+        deleted_at=timezone.now() if deleted else None,
+        deleted_by=deleted_by,
+    )
+    FileVersion.objects.create(
+        file=asset,
+        version_number=1,
+        storage_key=storage_key,
+        mime_type=mime_type,
+        size=size,
+        original_filename=name,
+        checksum_sha256="a" * 64,
+    )
+    return asset
+
+
+class FakeStorageBody:
+    def __init__(self, content):
+        self.content = content
+        self.offset = 0
+        self.closed = False
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            size = len(self.content) - self.offset
+
+        chunk = self.content[self.offset : self.offset + size]
+        self.offset += len(chunk)
+        return chunk
+
+    def close(self):
+        self.closed = True
+
+
+def install_storage_stream(monkeypatch, content=b"stored file bytes"):
+    calls = []
+    bodies = []
+
+    def fake_open_stream(key):
+        calls.append(key)
+        body = FakeStorageBody(content)
+        bodies.append(body)
+        return storage.StorageObjectStream(
+            body=body,
+            content_type="application/octet-stream",
+            content_length=len(content),
+        )
+
+    monkeypatch.setattr(streaming.storage, "open_stream", fake_open_stream)
+    return calls, bodies
+
+
+def assert_response_does_not_expose_storage(response, asset):
+    serialized = json.dumps(response.json())
+    assert "storage_key" not in serialized
+    assert "current_storage_key" not in serialized
+    assert asset.current_storage_key not in serialized
+    assert "minio" not in serialized.lower()
+    assert "bucket" not in serialized.lower()
+    assert "credentials" not in serialized.lower()
+
+
+def test_anonymous_file_endpoints_return_401(client):
+    file_id = uuid4()
+    endpoints = [
+        ("get", "/api/files/"),
+        ("get", f"/api/files/{file_id}/"),
+        ("get", f"/api/files/{file_id}/download/"),
+        ("get", f"/api/files/{file_id}/preview/"),
+        ("delete", f"/api/files/{file_id}/"),
+    ]
+
+    for method_name, path in endpoints:
+        response = getattr(client, method_name)(path, HTTP_HOST="localhost")
+
+        assert response.status_code == 401
+        assert response.json() == {
+            "detail": "Authentication credentials were not provided.",
+        }
+
+
+def test_list_returns_only_current_users_non_deleted_files(client):
+    user = create_user()
+    other_user = create_user("other@example.com")
+    own_file = create_file_asset(user, name="own.pdf")
+    create_file_asset(user, name="deleted.pdf", deleted=True, deleted_by=user)
+    create_file_asset(other_user, name="other.pdf")
+    client.force_login(user)
+
+    response = client.get("/api/files/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert [item["id"] for item in data] == [str(own_file.id)]
+    assert data[0] == {
+        "id": str(own_file.id),
+        "original_filename": "own.pdf",
+        "mime_type": "application/pdf",
+        "size": 17,
+        "current_version_number": 1,
+        "uploaded_at": data[0]["uploaded_at"],
+        "updated_at": data[0]["updated_at"],
+    }
+    assert "version" not in data[0]
+    assert_response_does_not_expose_storage(response, own_file)
+
+
+def test_detail_returns_own_file_metadata_without_storage_details(client):
+    user = create_user()
+    asset = create_file_asset(user)
+    client.force_login(user)
+
+    response = client.get(f"/api/files/{asset.id}/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == str(asset.id)
+    assert data["original_filename"] == "report.pdf"
+    assert data["mime_type"] == "application/pdf"
+    assert data["size"] == 17
+    assert data["current_version_number"] == 1
+    assert "version" not in data
+    assert_response_does_not_expose_storage(response, asset)
+
+
+def test_detail_returns_404_for_other_user_deleted_missing_and_invalid_ids(client):
+    user = create_user()
+    other_user = create_user("other@example.com")
+    other_asset = create_file_asset(other_user)
+    deleted_asset = create_file_asset(user, deleted=True, deleted_by=user)
+    client.force_login(user)
+
+    for file_id in [other_asset.id, deleted_asset.id, uuid4(), "not-a-uuid"]:
+        response = client.get(f"/api/files/{file_id}/", HTTP_HOST="localhost")
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not found."}
+
+
+def test_download_streams_own_file_with_attachment_headers(client, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user, name="report.pdf", mime_type="application/pdf")
+    calls, bodies = install_storage_stream(monkeypatch, content=b"download-body")
+    client.force_login(user)
+
+    response = client.get(f"/api/files/{asset.id}/download/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    assert response.streaming is True
+    assert b"".join(response.streaming_content) == b"download-body"
+    assert calls == [asset.current_storage_key]
+    assert bodies[0].closed is True
+    assert response.headers["Content-Type"] == "application/pdf"
+    assert response.headers["Content-Length"] == str(len(b"download-body"))
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
+    assert "report.pdf" in response.headers["Content-Disposition"]
+
+
+def test_download_returns_404_for_other_user_and_deleted_files(client, monkeypatch):
+    user = create_user()
+    other_user = create_user("other@example.com")
+    other_asset = create_file_asset(other_user)
+    deleted_asset = create_file_asset(user, deleted=True, deleted_by=user)
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(user)
+
+    for file_id in [other_asset.id, deleted_asset.id]:
+        response = client.get(f"/api/files/{file_id}/download/", HTTP_HOST="localhost")
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not found."}
+
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "mime_type",
+    ["image/png", "image/jpeg", "application/pdf", "text/plain"],
+)
+def test_preview_streams_supported_own_file_inline(client, monkeypatch, mime_type):
+    user = create_user()
+    asset = create_file_asset(user, name="preview.txt", mime_type=mime_type)
+    calls, _bodies = install_storage_stream(monkeypatch, content=b"preview-body")
+    client.force_login(user)
+
+    response = client.get(f"/api/files/{asset.id}/preview/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    assert response.streaming is True
+    assert b"".join(response.streaming_content) == b"preview-body"
+    assert calls == [asset.current_storage_key]
+    assert response.headers["Content-Type"] == mime_type
+    assert response.headers["Content-Disposition"].startswith("inline;")
+    assert "preview.txt" in response.headers["Content-Disposition"]
+
+
+def test_preview_returns_404_for_other_user_and_deleted_files(client, monkeypatch):
+    user = create_user()
+    other_user = create_user("other@example.com")
+    other_asset = create_file_asset(other_user)
+    deleted_asset = create_file_asset(user, deleted=True, deleted_by=user)
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(user)
+
+    for file_id in [other_asset.id, deleted_asset.id]:
+        response = client.get(f"/api/files/{file_id}/preview/", HTTP_HOST="localhost")
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not found."}
+
+    assert calls == []
+
+
+def test_preview_returns_415_for_unsupported_file_type(client, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user, name="data.bin", mime_type="application/octet-stream")
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(user)
+
+    response = client.get(f"/api/files/{asset.id}/preview/", HTTP_HOST="localhost")
+
+    assert response.status_code == 415
+    assert response.json() == {
+        "detail": "Preview is not supported for this file type.",
+    }
+    assert calls == []
+
+
+def test_delete_soft_deletes_own_file_and_hides_it_from_list(client, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user)
+    client.force_login(user)
+
+    def fail_if_physical_delete_is_called(*args, **kwargs):
+        raise AssertionError("soft delete must not delete MinIO objects")
+
+    monkeypatch.setattr(storage, "delete_object", fail_if_physical_delete_is_called)
+
+    response = client.delete(f"/api/files/{asset.id}/", HTTP_HOST="localhost")
+
+    assert response.status_code == 204
+    asset.refresh_from_db()
+    assert asset.is_deleted is True
+    assert asset.deleted_at is not None
+    assert asset.deleted_by == user
+
+    list_response = client.get("/api/files/", HTTP_HOST="localhost")
+    assert list_response.status_code == 200
+    assert list_response.json() == []
+
+
+def test_deleted_file_returns_404_for_all_file_actions(client, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user, deleted=True, deleted_by=user)
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(user)
+
+    endpoints = [
+        ("get", f"/api/files/{asset.id}/"),
+        ("get", f"/api/files/{asset.id}/download/"),
+        ("get", f"/api/files/{asset.id}/preview/"),
+        ("delete", f"/api/files/{asset.id}/"),
+    ]
+
+    for method_name, path in endpoints:
+        response = getattr(client, method_name)(path, HTTP_HOST="localhost")
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not found."}
+
+    assert calls == []
+
+
+def test_cross_user_delete_returns_404_and_does_not_modify_file(client):
+    user = create_user()
+    other_user = create_user("other@example.com")
+    other_asset = create_file_asset(other_user)
+    client.force_login(user)
+
+    response = client.delete(f"/api/files/{other_asset.id}/", HTTP_HOST="localhost")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not found."}
+    other_asset.refresh_from_db()
+    assert other_asset.is_deleted is False
+    assert other_asset.deleted_at is None
+    assert other_asset.deleted_by is None
+
+
+def test_storage_missing_object_returns_safe_404(client, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user)
+    client.force_login(user)
+
+    def fail_open_stream(_key):
+        raise storage.StorageObjectNotFound("missing object in hidden bucket")
+
+    monkeypatch.setattr(streaming.storage, "open_stream", fail_open_stream)
+
+    response = client.get(f"/api/files/{asset.id}/download/", HTTP_HOST="localhost")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not found."}
+    assert "hidden bucket" not in response.content.decode("utf-8")
+
+
+def test_storage_unavailable_returns_safe_503(client, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user)
+    client.force_login(user)
+
+    def fail_open_stream(_key):
+        raise storage.StorageUnavailableError("minio endpoint and bucket secret")
+
+    monkeypatch.setattr(streaming.storage, "open_stream", fail_open_stream)
+
+    response = client.get(f"/api/files/{asset.id}/download/", HTTP_HOST="localhost")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "File storage is temporarily unavailable."}
+    assert "minio endpoint" not in response.content.decode("utf-8").lower()

@@ -30,6 +30,24 @@ class FileVersionSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class FileAssetMetadataSerializer(serializers.ModelSerializer):
+    mime_type = serializers.CharField(source="current_mime_type")
+    size = serializers.IntegerField(source="current_size")
+
+    class Meta:
+        model = FileAsset
+        fields = (
+            "id",
+            "original_filename",
+            "mime_type",
+            "size",
+            "current_version_number",
+            "uploaded_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
 class FileAssetSerializer(serializers.ModelSerializer):
     mime_type = serializers.CharField(source="current_mime_type")
     size = serializers.IntegerField(source="current_size")
