@@ -1,17 +1,19 @@
 # Pixel Breeders File Manager
 
-Infrastructure foundation for the Pixel Breeders File Manager technical assessment.
+Backend foundation for the Pixel Breeders File Manager technical assessment.
 
-## Phase 1 Status
+## Phase 2 Status
 
-This repository currently contains infrastructure only:
+This repository currently contains:
 
-- Docker Compose services for placeholder backend and frontend containers.
-- PostgreSQL for future metadata storage.
-- Redis for future cache work.
-- Private MinIO object storage with automatic bucket creation.
+- Docker Compose services for Django, placeholder frontend, PostgreSQL, Redis, MinIO, and MinIO bucket setup.
+- A Django 5.2 backend with Django REST Framework.
+- PostgreSQL configured from `DATABASE_URL`.
+- A custom email-based user model configured as `AUTH_USER_MODEL = "accounts.User"`.
+- A public backend health endpoint at `GET /api/health/`.
+- Backend tests using pytest and pytest-django.
 
-There are no application features in this phase. Django, React, authentication, file upload, APIs, and UI work are intentionally deferred to later phases.
+Authentication endpoints, file upload, download, deletion, MinIO integration from Django, React, and frontend features are intentionally deferred to later phases.
 
 ## Quick Start
 
@@ -38,6 +40,30 @@ Start the infrastructure:
 docker compose up --build
 ```
 
+Start only the backend and PostgreSQL:
+
+```powershell
+docker compose up --build backend postgres
+```
+
+Run migrations:
+
+```powershell
+docker compose run --rm backend python manage.py migrate
+```
+
+Run backend tests:
+
+```powershell
+docker compose run --rm backend pytest
+```
+
+Check the backend health endpoint:
+
+```powershell
+curl.exe http://localhost:8000/api/health/
+```
+
 In another terminal, inspect the services:
 
 ```powershell
@@ -55,7 +81,7 @@ docker compose down
 
 | Service | Purpose | Local Port |
 | --- | --- | --- |
-| `backend` | Placeholder container for future Django API work | Reserved `8000` |
+| `backend` | Django REST backend | `8000` |
 | `frontend` | Placeholder container for future React app work | Reserved `5173` |
 | `postgres` | PostgreSQL database | `5432` |
 | `redis` | Redis cache | `6379` |
@@ -70,14 +96,82 @@ The MinIO bucket is created from `MINIO_BUCKET_NAME` and anonymous access is dis
 
 If any default port is already in use, edit `.env` locally before starting Compose.
 
+The backend requires:
+
+- `DJANGO_SECRET_KEY`
+- `DJANGO_DEBUG`
+- `DJANGO_ALLOWED_HOSTS`
+- `DATABASE_URL`
+
+`DATABASE_URL` is the only database configuration source. There is no SQLite fallback.
+
+## Backend API
+
+### Health
+
+```http
+GET /api/health/
+```
+
+Response:
+
+```json
+{
+  "status": "ok",
+  "service": "backend"
+}
+```
+
+The health endpoint is public and does not depend on PostgreSQL, Redis, or MinIO.
+
+## Backend Development Commands
+
+Build the backend image:
+
+```powershell
+docker compose build backend
+```
+
+Create migrations after model changes:
+
+```powershell
+docker compose run --rm backend python manage.py makemigrations
+```
+
+Check for missing migrations:
+
+```powershell
+docker compose run --rm backend python manage.py makemigrations --check --dry-run
+```
+
+Run Django checks:
+
+```powershell
+docker compose run --rm backend python manage.py check
+```
+
+Run tests:
+
+```powershell
+docker compose run --rm backend pytest
+```
+
+## Current Limitations
+
+- No register, login, logout, or current-user endpoint yet.
+- No file upload, listing, download, deletion, or preview yet.
+- No Django MinIO integration yet.
+- No React application yet.
+
 ## Image Versions
 
-Phase 1 pins explicit development image versions:
+Current development image versions:
 
 - `postgres:16.14-alpine`
 - `redis:7.4.9-alpine`
 - `minio/minio:RELEASE.2025-09-07T16-13-09Z`
 - `minio/mc:RELEASE.2025-08-13T08-35-41Z`
-- `alpine:3.20.10`
+- `python:3.12-slim`
+- `alpine:3.20.10` for the frontend placeholder
 
 These can be updated after validation if a later phase needs a newer runtime.
