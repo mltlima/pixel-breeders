@@ -23,6 +23,14 @@ def test_cors_and_csrf_origins_are_environment_configured(settings):
     assert "*" not in settings.CORS_ALLOWED_ORIGINS
 
 
+def test_minio_settings_are_environment_configured(settings):
+    assert settings.MINIO_ENDPOINT_URL
+    assert settings.MINIO_ACCESS_KEY
+    assert settings.MINIO_SECRET_KEY
+    assert settings.MINIO_BUCKET_NAME
+    assert isinstance(settings.MINIO_USE_SSL, bool)
+
+
 def test_required_env_rejects_missing_values(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
 

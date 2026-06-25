@@ -1,8 +1,8 @@
 # Pixel Breeders File Manager
 
-Backend authentication foundation for the Pixel Breeders File Manager technical assessment.
+Backend foundation for the Pixel Breeders File Manager technical assessment.
 
-## Phase 3 Status
+## Phase 4 Status
 
 This repository currently contains:
 
@@ -14,9 +14,11 @@ This repository currently contains:
 - Session-based authentication endpoints under `/api/auth/`.
 - CSRF protection for unsafe auth methods.
 - CORS credentials configuration for a future React frontend at `http://localhost:5173`.
+- A private MinIO/S3-compatible storage service abstraction in the Django backend.
+- UUID-based object key generation that never uses original filenames as storage paths.
 - Backend tests using pytest and pytest-django.
 
-File upload, download, deletion, MinIO integration from Django, Redis caching, React, and frontend screens are intentionally deferred to later phases.
+File upload, download, deletion, file metadata models, Redis caching, React, and frontend screens are intentionally deferred to later phases.
 
 ## Quick Start
 
@@ -59,6 +61,13 @@ Run backend tests:
 
 ```powershell
 docker compose run --rm backend pytest
+```
+
+Run the optional MinIO storage integration smoke test:
+
+```powershell
+docker compose up -d minio minio-init
+docker compose run --rm -e RUN_MINIO_STORAGE_INTEGRATION=1 backend pytest files/tests/test_storage_integration.py -m integration
 ```
 
 Check the backend health endpoint:
@@ -107,6 +116,11 @@ The backend requires:
 - `DATABASE_URL`
 - `CORS_ALLOWED_ORIGINS`
 - `CSRF_TRUSTED_ORIGINS`
+- `MINIO_ENDPOINT_URL`
+- `MINIO_ACCESS_KEY`
+- `MINIO_SECRET_KEY`
+- `MINIO_BUCKET_NAME`
+- `MINIO_USE_SSL`
 
 `DATABASE_URL` is the only database configuration source. There is no SQLite fallback.
 
@@ -163,6 +177,16 @@ Authenticated user responses expose only:
 
 Invalid login attempts return a generic error. Password hashes, staff flags, permissions, groups, and tokens are never returned.
 
+## Backend Storage Service
+
+The backend contains an internal storage abstraction at `files.services.storage`.
+It builds S3-compatible clients lazily, reads MinIO settings from environment
+variables, and exposes helpers for bucket access checks, UUID-based key
+generation, object upload, streaming reads, deletion, and metadata reads.
+
+This storage service is not exposed through public API endpoints yet. The MinIO
+bucket remains private, and this phase does not generate presigned URLs.
+
 ## Backend Development Commands
 
 Build the backend image:
@@ -195,10 +219,17 @@ Run tests:
 docker compose run --rm backend pytest
 ```
 
+Run only storage tests:
+
+```powershell
+docker compose run --rm backend pytest files/tests
+```
+
 ## Current Limitations
 
 - No file upload, listing, download, deletion, or preview yet.
-- No Django MinIO integration yet.
+- No file metadata models or migrations yet.
+- No public file API uses the storage service yet.
 - No Redis cache integration yet.
 - No React application yet.
 

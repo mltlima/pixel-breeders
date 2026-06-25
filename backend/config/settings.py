@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework",
     "accounts",
+    "files",
     "health",
 ]
 
@@ -133,3 +134,9 @@ CSRF_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 CSRF_FAILURE_VIEW = "accounts.views.csrf_failure"
+
+MINIO_ENDPOINT_URL = env_required("MINIO_ENDPOINT_URL")
+MINIO_ACCESS_KEY = env_required("MINIO_ACCESS_KEY")
+MINIO_SECRET_KEY = env_required("MINIO_SECRET_KEY")
+MINIO_BUCKET_NAME = env_required("MINIO_BUCKET_NAME")
+MINIO_USE_SSL = env_bool("MINIO_USE_SSL", default=False)
