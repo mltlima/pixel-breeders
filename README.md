@@ -1,8 +1,8 @@
 # Pixel Breeders File Manager
 
-Backend foundation for the Pixel Breeders File Manager technical assessment.
+Backend authentication foundation for the Pixel Breeders File Manager technical assessment.
 
-## Phase 2 Status
+## Phase 3 Status
 
 This repository currently contains:
 
@@ -11,9 +11,12 @@ This repository currently contains:
 - PostgreSQL configured from `DATABASE_URL`.
 - A custom email-based user model configured as `AUTH_USER_MODEL = "accounts.User"`.
 - A public backend health endpoint at `GET /api/health/`.
+- Session-based authentication endpoints under `/api/auth/`.
+- CSRF protection for unsafe auth methods.
+- CORS credentials configuration for a future React frontend at `http://localhost:5173`.
 - Backend tests using pytest and pytest-django.
 
-Authentication endpoints, file upload, download, deletion, MinIO integration from Django, React, and frontend features are intentionally deferred to later phases.
+File upload, download, deletion, MinIO integration from Django, Redis caching, React, and frontend screens are intentionally deferred to later phases.
 
 ## Quick Start
 
@@ -102,8 +105,12 @@ The backend requires:
 - `DJANGO_DEBUG`
 - `DJANGO_ALLOWED_HOSTS`
 - `DATABASE_URL`
+- `CORS_ALLOWED_ORIGINS`
+- `CSRF_TRUSTED_ORIGINS`
 
 `DATABASE_URL` is the only database configuration source. There is no SQLite fallback.
+
+For local development, `.env.example` sets `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` to `http://localhost:5173`. Do not use wildcard CORS origins with credentialed session cookies.
 
 ## Backend API
 
@@ -123,6 +130,38 @@ Response:
 ```
 
 The health endpoint is public and does not depend on PostgreSQL, Redis, or MinIO.
+
+### Authentication
+
+Authentication uses Django sessions with an HttpOnly `sessionid` cookie and CSRF protection. Browser clients should first call the CSRF endpoint, then send `X-CSRFToken` on unsafe requests while preserving cookies.
+
+```http
+GET /api/auth/csrf/
+POST /api/auth/register/
+POST /api/auth/login/
+POST /api/auth/logout/
+GET /api/auth/me/
+```
+
+Register and login accept JSON bodies:
+
+```json
+{
+  "email": "person@example.com",
+  "password": "strong-passphrase-123"
+}
+```
+
+Authenticated user responses expose only:
+
+```json
+{
+  "id": 1,
+  "email": "person@example.com"
+}
+```
+
+Invalid login attempts return a generic error. Password hashes, staff flags, permissions, groups, and tokens are never returned.
 
 ## Backend Development Commands
 
@@ -158,9 +197,9 @@ docker compose run --rm backend pytest
 
 ## Current Limitations
 
-- No register, login, logout, or current-user endpoint yet.
 - No file upload, listing, download, deletion, or preview yet.
 - No Django MinIO integration yet.
+- No Redis cache integration yet.
 - No React application yet.
 
 ## Image Versions
