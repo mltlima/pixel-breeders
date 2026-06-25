@@ -31,6 +31,10 @@ def test_minio_settings_are_environment_configured(settings):
     assert isinstance(settings.MINIO_USE_SSL, bool)
 
 
+def test_upload_size_setting_is_environment_configured(settings):
+    assert settings.MAX_UPLOAD_SIZE_MB == 10
+
+
 def test_required_env_rejects_missing_values(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
 

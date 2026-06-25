@@ -27,6 +27,17 @@ def env_csv(name, default=""):
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def env_int(name, default):
+    value = os.environ.get(name)
+    if value is None or value == "":
+        return default
+
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"{name} environment variable must be an integer.") from exc
+
+
 SECRET_KEY = env_required("DJANGO_SECRET_KEY")
 DEBUG = env_bool("DJANGO_DEBUG", default=False)
 ALLOWED_HOSTS = env_csv("DJANGO_ALLOWED_HOSTS", default="localhost,127.0.0.1,backend")
@@ -140,3 +151,4 @@ MINIO_ACCESS_KEY = env_required("MINIO_ACCESS_KEY")
 MINIO_SECRET_KEY = env_required("MINIO_SECRET_KEY")
 MINIO_BUCKET_NAME = env_required("MINIO_BUCKET_NAME")
 MINIO_USE_SSL = env_bool("MINIO_USE_SSL", default=False)
+MAX_UPLOAD_SIZE_MB = env_int("MAX_UPLOAD_SIZE_MB", default=10)

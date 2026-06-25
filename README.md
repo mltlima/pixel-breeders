@@ -2,7 +2,7 @@
 
 Backend foundation for the Pixel Breeders File Manager technical assessment.
 
-## Phase 4 Status
+## Phase 5 Status
 
 This repository currently contains:
 
@@ -16,9 +16,11 @@ This repository currently contains:
 - CORS credentials configuration for a future React frontend at `http://localhost:5173`.
 - A private MinIO/S3-compatible storage service abstraction in the Django backend.
 - UUID-based object key generation that never uses original filenames as storage paths.
+- File metadata models for uploaded assets and versions.
+- Authenticated validated upload endpoint at `POST /api/files/`.
 - Backend tests using pytest and pytest-django.
 
-File upload, download, deletion, file metadata models, Redis caching, React, and frontend screens are intentionally deferred to later phases.
+File listing, download, preview, deletion, Redis caching, React, and frontend screens are intentionally deferred to later phases.
 
 ## Quick Start
 
@@ -45,10 +47,10 @@ Start the infrastructure:
 docker compose up --build
 ```
 
-Start only the backend and PostgreSQL:
+Start the backend, PostgreSQL, and MinIO services needed for upload:
 
 ```powershell
-docker compose up --build backend postgres
+docker compose up --build backend postgres minio minio-init
 ```
 
 Run migrations:
@@ -121,6 +123,7 @@ The backend requires:
 - `MINIO_SECRET_KEY`
 - `MINIO_BUCKET_NAME`
 - `MINIO_USE_SSL`
+- `MAX_UPLOAD_SIZE_MB`
 
 `DATABASE_URL` is the only database configuration source. There is no SQLite fallback.
 
@@ -177,6 +180,38 @@ Authenticated user responses expose only:
 
 Invalid login attempts return a generic error. Password hashes, staff flags, permissions, groups, and tokens are never returned.
 
+### Files
+
+File upload requires an authenticated Django session and CSRF protection for browser clients. Upload requests must use `multipart/form-data` with a single `file` field.
+
+```http
+POST /api/files/
+```
+
+Successful uploads return metadata for the created file and its first version:
+
+```json
+{
+  "id": "file-asset-uuid",
+  "original_filename": "report.pdf",
+  "mime_type": "application/pdf",
+  "size": 12345,
+  "current_version_number": 1,
+  "uploaded_at": "2026-06-25T00:00:00Z",
+  "updated_at": "2026-06-25T00:00:00Z",
+  "version": {
+    "id": "file-version-uuid",
+    "version_number": 1,
+    "mime_type": "application/pdf",
+    "size": 12345,
+    "uploaded_at": "2026-06-25T00:00:00Z",
+    "checksum_sha256": "sha256-hex"
+  }
+}
+```
+
+The upload API accepts `.png`, `.jpg`, `.pdf`, and `.txt` files up to `MAX_UPLOAD_SIZE_MB` and performs extension, MIME, empty-file, size, and basic content-signature checks. Responses never expose MinIO credentials, bucket URLs, public URLs, or internal storage keys.
+
 ## Backend Storage Service
 
 The backend contains an internal storage abstraction at `files.services.storage`.
@@ -184,8 +219,8 @@ It builds S3-compatible clients lazily, reads MinIO settings from environment
 variables, and exposes helpers for bucket access checks, UUID-based key
 generation, object upload, streaming reads, deletion, and metadata reads.
 
-This storage service is not exposed through public API endpoints yet. The MinIO
-bucket remains private, and this phase does not generate presigned URLs.
+The upload endpoint uses this storage service internally. The MinIO bucket
+remains private, and this phase does not generate presigned URLs.
 
 ## Backend Development Commands
 
@@ -205,6 +240,12 @@ Check for missing migrations:
 
 ```powershell
 docker compose run --rm backend python manage.py makemigrations --check --dry-run
+```
+
+Apply migrations:
+
+```powershell
+docker compose run --rm backend python manage.py migrate
 ```
 
 Run Django checks:
@@ -227,9 +268,7 @@ docker compose run --rm backend pytest files/tests
 
 ## Current Limitations
 
-- No file upload, listing, download, deletion, or preview yet.
-- No file metadata models or migrations yet.
-- No public file API uses the storage service yet.
+- File upload exists; listing, download, deletion, and preview do not yet.
 - No Redis cache integration yet.
 - No React application yet.
 
