@@ -17,6 +17,20 @@ vi.mock("./api", () => ({
   registerAccount: vi.fn()
 }));
 
+vi.mock("../files/api", () => ({
+  deleteFile: vi.fn(),
+  downloadFile: vi.fn(),
+  filesKeys: {
+    all: ["files"],
+    detail: (id: string) => ["files", "detail", id],
+    preview: (id: string) => ["files", "preview", id]
+  },
+  getFileDetail: vi.fn(),
+  getFilePreview: vi.fn(),
+  listFiles: vi.fn().mockResolvedValue([]),
+  uploadFile: vi.fn()
+}));
+
 const authApi = await import("./api");
 
 const testUser: User = {

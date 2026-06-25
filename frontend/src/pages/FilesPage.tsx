@@ -1,9 +1,7 @@
-import { FolderClosed } from "lucide-react";
-
 import { useMeQuery } from "../features/auth/hooks";
 import { LogoutButton } from "../features/auth/components/LogoutButton";
+import { FileDashboard } from "../features/files/components/FileDashboard";
 import { BrandLogo } from "../shared/ui/BrandLogo";
-import { Card } from "../shared/ui/Card";
 
 export function FilesPage() {
   const { data: user } = useMeQuery();
@@ -27,15 +25,7 @@ export function FilesPage() {
         </div>
       </section>
       <section className="files-content">
-        <Card className="placeholder-card">
-          <div className="placeholder-icon" aria-hidden="true">
-            <FolderClosed size={38} />
-          </div>
-          <div>
-            <h2>Files workspace ready</h2>
-            <p>The protected workspace is ready for the next phase.</p>
-          </div>
-        </Card>
+        <FileDashboard />
       </section>
     </main>
   );
