@@ -2,10 +2,11 @@ import logging
 
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from files.authentication import SessionAuthentication401
 from files.serializers import (
     FileAssetMetadataSerializer,
     FileAssetSerializer,
@@ -27,28 +28,25 @@ from files.services.uploads import UploadCreateError, create_initial_file_upload
 
 logger = logging.getLogger(__name__)
 
-AUTHENTICATION_REQUIRED_ERROR = "Authentication credentials were not provided."
 NOT_FOUND_ERROR = "Not found."
 UPLOAD_FAILED_ERROR = "Upload failed. Please try again."
 PREVIEW_UNSUPPORTED_ERROR = "Preview is not supported for this file type."
 STORAGE_UNAVAILABLE_ERROR = "File storage is temporarily unavailable."
 
 
-class FileCollectionView(APIView):
-    permission_classes = [AllowAny]
+class AuthenticatedFileAPIView(APIView):
+    authentication_classes = [SessionAuthentication401]
+    permission_classes = [IsAuthenticated]
+
+
+class FileCollectionView(AuthenticatedFileAPIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):
-        if not request.user.is_authenticated:
-            return _authentication_required_response()
-
         files = active_files_for_user(request.user)
         return Response(FileAssetMetadataSerializer(files, many=True).data)
 
     def post(self, request):
-        if not request.user.is_authenticated:
-            return _authentication_required_response()
-
         serializer = FileUploadSerializer(data=request.data)
 
         if not serializer.is_valid():
@@ -75,43 +73,25 @@ class FileCollectionView(APIView):
         )
 
 
-class FileDetailView(APIView):
-    permission_classes = [AllowAny]
-
+class FileDetailView(AuthenticatedFileAPIView):
     def get(self, request, file_id):
-        if not request.user.is_authenticated:
-            return _authentication_required_response()
-
         file_asset = get_owned_active_file_or_404(request.user, file_id)
         return Response(FileAssetMetadataSerializer(file_asset).data)
 
     def delete(self, request, file_id):
-        if not request.user.is_authenticated:
-            return _authentication_required_response()
-
         file_asset = get_owned_active_file_or_404(request.user, file_id)
         soft_delete_file(file_asset, request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class FileDownloadView(APIView):
-    permission_classes = [AllowAny]
-
+class FileDownloadView(AuthenticatedFileAPIView):
     def get(self, request, file_id):
-        if not request.user.is_authenticated:
-            return _authentication_required_response()
-
         file_asset = get_owned_active_file_or_404(request.user, file_id)
         return _stream_file_response(file_asset, disposition="attachment")
 
 
-class FilePreviewView(APIView):
-    permission_classes = [AllowAny]
-
+class FilePreviewView(AuthenticatedFileAPIView):
     def get(self, request, file_id):
-        if not request.user.is_authenticated:
-            return _authentication_required_response()
-
         file_asset = get_owned_active_file_or_404(request.user, file_id)
 
         if file_asset.current_mime_type not in SUPPORTED_PREVIEW_MIME_TYPES:
@@ -141,13 +121,6 @@ def _stream_file_response(file_asset, *, disposition):
         )
 
     return build_streaming_file_response(file_asset, storage_stream, disposition)
-
-
-def _authentication_required_response():
-    return Response(
-        {"detail": AUTHENTICATION_REQUIRED_ERROR},
-        status=status.HTTP_401_UNAUTHORIZED,
-    )
 
 
 def _not_found_response():

@@ -218,6 +218,8 @@ Successful uploads return metadata for the created file and its first version:
 
 The upload API accepts `.png`, `.jpg`, `.pdf`, and `.txt` files up to `MAX_UPLOAD_SIZE_MB` and performs extension, MIME, empty-file, size, and basic content-signature checks. Responses never expose MinIO credentials, bucket URLs, public URLs, or internal storage keys.
 
+Storage keys and user ownership are persisted internally, but storage keys are not exposed through API responses to avoid leaking private storage implementation details.
+
 File list and detail responses expose metadata only:
 
 ```json

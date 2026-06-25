@@ -8,6 +8,13 @@ from django.utils import timezone
 from files.models import FileAsset, FileVersion
 from files.services import storage
 from files.services import streaming
+from files.views import (
+    AuthenticatedFileAPIView,
+    FileCollectionView,
+    FileDetailView,
+    FileDownloadView,
+    FilePreviewView,
+)
 
 
 pytestmark = pytest.mark.django_db
@@ -116,6 +123,16 @@ def test_anonymous_file_endpoints_return_401(client):
         assert response.json() == {
             "detail": "Authentication credentials were not provided.",
         }
+
+
+def test_file_views_share_authenticated_base_view():
+    for view_class in [
+        FileCollectionView,
+        FileDetailView,
+        FileDownloadView,
+        FilePreviewView,
+    ]:
+        assert issubclass(view_class, AuthenticatedFileAPIView)
 
 
 def test_list_returns_only_current_users_non_deleted_files(client):
