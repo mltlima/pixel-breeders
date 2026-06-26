@@ -136,13 +136,13 @@ For local development, CORS and CSRF trusted origins are set to `http://localhos
 - Private MinIO bucket with UUID-based storage keys.
 - Backend and frontend tests.
 - Docker Compose one-command local run.
+- Production Docker Compose deployment with Caddy HTTPS.
 
 ## Not Implemented / Postponed
 
 These bonus items were intentionally postponed to keep the required full-stack assessment polished and explainable:
 
 - File version upload/history UI and API expansion beyond the current internal `FileVersion` model.
-- Production deploy.
 - Public share links.
 - Virus scanning.
 
@@ -249,6 +249,40 @@ Stop containers:
 ```powershell
 docker compose down
 ```
+
+## Production Deploy
+
+The production deployment targets a DigitalOcean Docker Droplet and uses Caddy for HTTPS.
+
+Current demo host:
+
+```text
+https://64-227-30-159.sslip.io
+```
+
+Production services:
+
+- `caddy`: serves the built React app and proxies `/api/*` to Django.
+- `backend`: Django served by Gunicorn.
+- `postgres`: private Docker-network database.
+- `redis`: private Docker-network metadata cache.
+- `minio`: private Docker-network object storage.
+- `minio-init`: creates the private bucket and disables anonymous access.
+
+Production start command:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Production env setup:
+
+```bash
+cp .env.production.example .env
+nano .env
+```
+
+Use strong unique values for `DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, and `MINIO_ROOT_PASSWORD`. Do not expose Postgres, Redis, or MinIO ports publicly.
 
 ## Manual QA Checklist
 
