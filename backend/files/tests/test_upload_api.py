@@ -7,6 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from files.models import FileAsset, FileVersion
 from files.services import storage
 from files.services import uploads as upload_service
+from files import views as file_views
 
 
 pytestmark = pytest.mark.django_db
@@ -66,6 +67,12 @@ def test_authenticated_upload_creates_asset_version_and_storage_object(
     user = create_user()
     client.force_login(user)
     storage_calls = install_successful_storage(monkeypatch)
+    invalidated_user_ids = []
+    monkeypatch.setattr(
+        file_views,
+        "invalidate_file_list_cache",
+        lambda user_id: invalidated_user_ids.append(user_id),
+    )
 
     response = client.post(
         "/api/files/",
@@ -119,6 +126,7 @@ def test_authenticated_upload_creates_asset_version_and_storage_object(
     assert "storage_key" not in serialized_response
     assert version.storage_key not in serialized_response
     assert "minio" not in serialized_response.lower()
+    assert invalidated_user_ids == [user.id]
 
 
 def test_invalid_upload_returns_400_and_does_not_call_storage(

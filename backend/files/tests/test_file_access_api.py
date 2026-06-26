@@ -8,6 +8,8 @@ from django.utils import timezone
 from files.models import FileAsset, FileVersion
 from files.services import storage
 from files.services import streaming
+from files.services import metadata_cache
+from files import views as file_views
 from files.views import (
     AuthenticatedFileAPIView,
     FileCollectionView,
@@ -76,6 +78,17 @@ class FakeStorageBody:
 
     def close(self):
         self.closed = True
+
+
+class FailingCache:
+    def get(self, key):
+        raise RuntimeError("cache get failed")
+
+    def set(self, key, value, timeout=None):
+        raise RuntimeError("cache set failed")
+
+    def delete(self, key):
+        raise RuntimeError("cache delete failed")
 
 
 def install_storage_stream(monkeypatch, content=b"stored file bytes"):
@@ -159,6 +172,95 @@ def test_list_returns_only_current_users_non_deleted_files(client):
     }
     assert "version" not in data[0]
     assert_response_does_not_expose_storage(response, own_file)
+
+
+def test_first_list_request_populates_file_list_cache(client, monkeypatch):
+    user = create_user()
+    own_file = create_file_asset(user, name="own.pdf")
+    cached_payloads = []
+    client.force_login(user)
+
+    monkeypatch.setattr(file_views, "get_cached_file_list", lambda _user_id: None)
+    monkeypatch.setattr(
+        file_views,
+        "set_cached_file_list",
+        lambda user_id, payload: cached_payloads.append((user_id, payload)),
+    )
+
+    response = client.get("/api/files/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    assert cached_payloads == [(user.id, response.json())]
+    assert cached_payloads[0][1][0]["id"] == str(own_file.id)
+
+
+def test_second_list_request_can_return_cached_metadata(client, monkeypatch):
+    user = create_user()
+    cached_payload = [
+        {
+            "id": str(uuid4()),
+            "original_filename": "cached.pdf",
+            "mime_type": "application/pdf",
+            "size": 123,
+            "current_version_number": 1,
+            "uploaded_at": "2026-06-25T12:00:00Z",
+            "updated_at": "2026-06-25T12:00:00Z",
+        }
+    ]
+    client.force_login(user)
+
+    def fail_if_database_is_queried(_user):
+        raise AssertionError("cached file list should not query active files")
+
+    monkeypatch.setattr(file_views, "get_cached_file_list", lambda _user_id: cached_payload)
+    monkeypatch.setattr(file_views, "active_files_for_user", fail_if_database_is_queried)
+
+    response = client.get("/api/files/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    assert response.json() == cached_payload
+
+
+def test_user_a_cached_list_never_leaks_to_user_b(client, monkeypatch):
+    user_a = create_user()
+    user_b = create_user("other@example.com")
+    user_a_payload = [
+        {
+            "id": str(uuid4()),
+            "original_filename": "user-a.pdf",
+            "mime_type": "application/pdf",
+            "size": 123,
+            "current_version_number": 1,
+            "uploaded_at": "2026-06-25T12:00:00Z",
+            "updated_at": "2026-06-25T12:00:00Z",
+        }
+    ]
+    client.force_login(user_b)
+
+    def get_cached_file_list(user_id):
+        if user_id == user_a.id:
+            return user_a_payload
+        return None
+
+    monkeypatch.setattr(file_views, "get_cached_file_list", get_cached_file_list)
+    monkeypatch.setattr(file_views, "set_cached_file_list", lambda *_args: None)
+
+    response = client.get("/api/files/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_redis_failure_still_returns_database_backed_list(client, monkeypatch):
+    user = create_user()
+    own_file = create_file_asset(user, name="own.pdf")
+    client.force_login(user)
+    monkeypatch.setattr(metadata_cache, "cache", FailingCache())
+
+    response = client.get("/api/files/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()] == [str(own_file.id)]
 
 
 def test_detail_returns_own_file_metadata_without_storage_details(client):
@@ -286,12 +388,18 @@ def test_preview_returns_415_for_unsupported_file_type(client, monkeypatch):
 def test_delete_soft_deletes_own_file_and_hides_it_from_list(client, monkeypatch):
     user = create_user()
     asset = create_file_asset(user)
+    invalidated_user_ids = []
     client.force_login(user)
 
     def fail_if_physical_delete_is_called(*args, **kwargs):
         raise AssertionError("soft delete must not delete MinIO objects")
 
     monkeypatch.setattr(storage, "delete_object", fail_if_physical_delete_is_called)
+    monkeypatch.setattr(
+        file_views,
+        "invalidate_file_list_cache",
+        lambda user_id: invalidated_user_ids.append(user_id),
+    )
 
     response = client.delete(f"/api/files/{asset.id}/", HTTP_HOST="localhost")
 
@@ -300,6 +408,7 @@ def test_delete_soft_deletes_own_file_and_hides_it_from_list(client, monkeypatch
     assert asset.is_deleted is True
     assert asset.deleted_at is not None
     assert asset.deleted_by == user
+    assert invalidated_user_ids == [user.id]
 
     list_response = client.get("/api/files/", HTTP_HOST="localhost")
     assert list_response.status_code == 200

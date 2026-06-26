@@ -152,3 +152,27 @@ MINIO_SECRET_KEY = env_required("MINIO_SECRET_KEY")
 MINIO_BUCKET_NAME = env_required("MINIO_BUCKET_NAME")
 MINIO_USE_SSL = env_bool("MINIO_USE_SSL", default=False)
 MAX_UPLOAD_SIZE_MB = env_int("MAX_UPLOAD_SIZE_MB", default=10)
+
+REDIS_URL = os.environ.get("REDIS_URL")
+FILE_LIST_CACHE_TTL_SECONDS = env_int("FILE_LIST_CACHE_TTL_SECONDS", default=60)
+
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_FUNCTION": "config.cache.passthrough_cache_key",
+            "OPTIONS": {
+                "socket_connect_timeout": 1,
+                "socket_timeout": 1,
+            },
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "pixel-breeders-local-cache",
+            "KEY_FUNCTION": "config.cache.passthrough_cache_key",
+        }
+    }

@@ -18,6 +18,11 @@ from files.services.assets import (
     get_owned_active_file_or_404,
     soft_delete_file,
 )
+from files.services.metadata_cache import (
+    get_cached_file_list,
+    invalidate_file_list_cache,
+    set_cached_file_list,
+)
 from files.services.streaming import (
     SUPPORTED_PREVIEW_MIME_TYPES,
     build_streaming_file_response,
@@ -43,8 +48,15 @@ class FileCollectionView(AuthenticatedFileAPIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):
+        cached_files = get_cached_file_list(request.user.id)
+
+        if cached_files is not None:
+            return Response(cached_files)
+
         files = active_files_for_user(request.user)
-        return Response(FileAssetMetadataSerializer(files, many=True).data)
+        data = _serialize_file_metadata(files)
+        set_cached_file_list(request.user.id, data)
+        return Response(data)
 
     def post(self, request):
         serializer = FileUploadSerializer(data=request.data)
@@ -67,6 +79,7 @@ class FileCollectionView(AuthenticatedFileAPIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+        invalidate_file_list_cache(request.user.id)
         return Response(
             FileAssetSerializer(file_asset).data,
             status=status.HTTP_201_CREATED,
@@ -81,6 +94,7 @@ class FileDetailView(AuthenticatedFileAPIView):
     def delete(self, request, file_id):
         file_asset = get_owned_active_file_or_404(request.user, file_id)
         soft_delete_file(file_asset, request.user)
+        invalidate_file_list_cache(request.user.id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -128,3 +142,7 @@ def _not_found_response():
         {"detail": NOT_FOUND_ERROR},
         status=status.HTTP_404_NOT_FOUND,
     )
+
+
+def _serialize_file_metadata(files):
+    return [dict(item) for item in FileAssetMetadataSerializer(files, many=True).data]
