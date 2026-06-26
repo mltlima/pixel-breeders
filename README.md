@@ -107,6 +107,7 @@ Important variables:
 - `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`
 - `MINIO_ENDPOINT_URL`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`, `MINIO_USE_SSL`
 - `MAX_UPLOAD_SIZE_MB`
+- `EXPIRING_DOWNLOAD_LINK_TTL_SECONDS`
 - `REDIS_URL`, `FILE_LIST_CACHE_TTL_SECONDS`
 
 For local development, CORS and CSRF trusted origins are set to `http://localhost:5173`. Do not use wildcard CORS origins with credentialed session cookies.
@@ -128,6 +129,7 @@ For local development, CORS and CSRF trusted origins are set to `http://localhos
 - PDF inline preview.
 - TXT preview.
 - Streaming download through the Django backend.
+- Authenticated temporary download links.
 - Delete confirmation and backend soft delete.
 - Per-user ownership checks for list, detail, preview, download, and delete.
 - Redis-backed per-user file-list metadata cache.
@@ -140,7 +142,6 @@ For local development, CORS and CSRF trusted origins are set to `http://localhos
 These bonus items were intentionally postponed to keep the required full-stack assessment polished and explainable:
 
 - File version upload/history UI and API expansion beyond the current internal `FileVersion` model.
-- Expiring download/access links.
 - Production deploy.
 - Public share links.
 - Virus scanning.
@@ -166,11 +167,15 @@ GET    /files/
 POST   /files/
 GET    /files/{id}/
 GET    /files/{id}/download/
+POST   /files/{id}/download-link/
+GET    /files/{id}/download-link/?token=...
 GET    /files/{id}/preview/
 DELETE /files/{id}/
 ```
 
 Upload uses `multipart/form-data` with a single `file` field. File responses expose user-facing metadata only.
+
+Expiring download links are authenticated temporary owner links. The `POST` endpoint creates a signed link using the configured TTL, and the `GET` endpoint still requires the file owner's active session before streaming the file.
 
 Storage keys and user ownership are persisted internally, but storage keys are not exposed through API responses to avoid leaking private storage implementation details.
 
@@ -187,6 +192,10 @@ Cross-user, missing, invalid, and deleted files return `404` where possible to a
 - MinIO object keys are UUID-based.
 - The MinIO bucket remains private; downloads and previews go through Django.
 - File ownership is checked inside backend queries before detail, preview, download, and delete.
+- Temporary download links are authenticated owner links, not public bearer/share links.
+- Possessing a temporary download URL is not enough; anonymous users receive `401` and other authenticated users receive `404`.
+- Temporary download links stream through Django and never expose MinIO URLs, bucket names, storage keys, or storage internals.
+- This is safer than public bearer links because the signed URL is both time-limited and bound to the owner's authenticated session.
 - Redis caches only serialized `GET /api/files/` metadata per authenticated user.
 - Redis does not store file bytes, preview/download streams, storage keys, or authorization decisions.
 - PostgreSQL remains the source of truth; Redis outages should not break file list, upload, or delete.
@@ -254,6 +263,9 @@ Use this before submitting:
 - Confirm uploaded files appear in the list.
 - Preview PNG/JPG/PDF/TXT.
 - Download a file and confirm it opens.
+- Copy a temporary download link, open it in the same authenticated session, and confirm it downloads.
+- Logout and confirm the copied temporary link returns `401`.
+- Login as a different user and confirm the copied temporary link returns `404`.
 - Delete a file and confirm it disappears from the list.
 - Try an unsupported file type such as `.exe`.
 - Try a file larger than 10MB.

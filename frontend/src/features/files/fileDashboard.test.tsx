@@ -8,6 +8,7 @@ import { FileDashboard } from "./components/FileDashboard";
 import type { FileAssetMetadata, UploadedFileAsset } from "./types";
 
 vi.mock("./api", () => ({
+  createExpiringDownloadLink: vi.fn(),
   deleteFile: vi.fn(),
   downloadFile: vi.fn(),
   filesKeys: {
@@ -63,6 +64,7 @@ const uploadedFile: UploadedFileAsset = {
 
 const originalCreateObjectUrl = URL.createObjectURL;
 const originalRevokeObjectUrl = URL.revokeObjectURL;
+const originalClipboard = navigator.clipboard;
 
 function renderDashboard() {
   const queryClient = createTestQueryClient();
@@ -86,14 +88,27 @@ function apiError(data: unknown, status = 400) {
   };
 }
 
+function installClipboard(writeText = vi.fn().mockResolvedValue(undefined)) {
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText }
+  });
+  return writeText;
+}
+
 beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:preview-url");
   URL.revokeObjectURL = vi.fn();
+  installClipboard();
 });
 
 afterEach(() => {
   URL.createObjectURL = originalCreateObjectUrl;
   URL.revokeObjectURL = originalRevokeObjectUrl;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: originalClipboard
+  });
   vi.clearAllMocks();
 });
 
@@ -133,6 +148,9 @@ describe("FileDashboard", () => {
     expect(screen.getByText("2.3 MB")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Preview" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy temporary link for report.pdf" })
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
   });
 
@@ -256,6 +274,113 @@ describe("FileDashboard", () => {
     await user.click(await screen.findByRole("button", { name: "Download" }));
 
     await waitFor(() => expect(filesApi.downloadFile).toHaveBeenCalledWith(pdfFile));
+  });
+
+  it("copies authenticated temporary download links", async () => {
+    const user = userEvent.setup();
+    const writeText = installClipboard();
+    vi.mocked(filesApi.listFiles).mockResolvedValue([pdfFile]);
+    vi.mocked(filesApi.createExpiringDownloadLink).mockResolvedValue({
+      url: "http://localhost:8000/api/files/file-1/download-link/?token=signed",
+      expires_at: "2026-06-26T12:05:00Z",
+      expires_in_seconds: 300
+    });
+
+    renderDashboard();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Copy temporary link for report.pdf" })
+    );
+
+    await waitFor(() =>
+      expect(filesApi.createExpiringDownloadLink).toHaveBeenCalledWith("file-1")
+    );
+    expect(writeText).toHaveBeenCalledWith(
+      "http://localhost:8000/api/files/file-1/download-link/?token=signed"
+    );
+    expect(
+      await screen.findByText("Temporary authenticated link copied. It expires in 5 minutes.")
+    ).toBeInTheDocument();
+  });
+
+  it("shows a clipboard error when temporary link copy fails", async () => {
+    const user = userEvent.setup();
+    installClipboard(vi.fn().mockRejectedValue(new Error("clipboard blocked")));
+    vi.mocked(filesApi.listFiles).mockResolvedValue([pdfFile]);
+    vi.mocked(filesApi.createExpiringDownloadLink).mockResolvedValue({
+      url: "http://localhost:8000/api/files/file-1/download-link/?token=signed",
+      expires_at: "2026-06-26T12:05:00Z",
+      expires_in_seconds: 300
+    });
+
+    renderDashboard();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Copy temporary link for report.pdf" })
+    );
+
+    expect(
+      await screen.findByText(
+        "Temporary link was created, but it could not be copied. Please try again."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("shows an api error when temporary link creation fails", async () => {
+    const user = userEvent.setup();
+    const writeText = installClipboard();
+    vi.mocked(filesApi.listFiles).mockResolvedValue([pdfFile]);
+    vi.mocked(filesApi.createExpiringDownloadLink).mockRejectedValue(
+      apiError({ detail: "File not found." }, 404)
+    );
+
+    renderDashboard();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Copy temporary link for report.pdf" })
+    );
+
+    expect(await screen.findByText("File not found or no longer available.")).toBeInTheDocument();
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("scopes temporary link loading state to the selected row", async () => {
+    const user = userEvent.setup();
+    let resolveLink: (value: {
+      url: string;
+      expires_at: string;
+      expires_in_seconds: number;
+    }) => void = () => undefined;
+    vi.mocked(filesApi.listFiles).mockResolvedValue([pdfFile, imageFile]);
+    vi.mocked(filesApi.createExpiringDownloadLink).mockReturnValue(
+      new Promise((resolve) => {
+        resolveLink = resolve;
+      })
+    );
+
+    renderDashboard();
+
+    const reportRow = (await screen.findByText("report.pdf")).closest("tr") as HTMLTableRowElement;
+    const photoRow = screen.getByText("photo.png").closest("tr") as HTMLTableRowElement;
+
+    await user.click(
+      within(reportRow).getByRole("button", { name: "Copy temporary link for report.pdf" })
+    );
+
+    expect(
+      within(reportRow).getByRole("button", { name: /Copy temporary link/ })
+    ).toBeDisabled();
+    expect(
+      within(photoRow).getByRole("button", { name: "Copy temporary link for photo.png" })
+    ).not.toBeDisabled();
+
+    resolveLink({
+      url: "http://localhost:8000/api/files/file-1/download-link/?token=signed",
+      expires_at: "2026-06-26T12:05:00Z",
+      expires_in_seconds: 300
+    });
+
+    await screen.findByText("Temporary authenticated link copied. It expires in 5 minutes.");
   });
 
   it("deletes only after confirmation", async () => {

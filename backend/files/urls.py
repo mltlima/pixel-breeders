@@ -4,6 +4,7 @@ from .views import (
     FileCollectionView,
     FileDetailView,
     FileDownloadView,
+    FileExpiringDownloadLinkView,
     FilePreviewView,
 )
 
@@ -17,6 +18,11 @@ urlpatterns = [
         "<str:file_id>/download/",
         FileDownloadView.as_view(),
         name="file-download",
+    ),
+    path(
+        "<str:file_id>/download-link/",
+        FileExpiringDownloadLinkView.as_view(),
+        name="file-expiring-download-link",
     ),
     path(
         "<str:file_id>/preview/",

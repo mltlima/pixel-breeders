@@ -21,4 +21,10 @@ export type UploadedFileAsset = FileAssetMetadata & {
   version: FileVersion;
 };
 
+export type ExpiringDownloadLink = {
+  url: string;
+  expires_at: string;
+  expires_in_seconds: number;
+};
+
 export type UploadProgressHandler = (progress: number) => void;

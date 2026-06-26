@@ -1,5 +1,9 @@
 import logging
+from datetime import timedelta
+from urllib.parse import urlencode
 
+from django.conf import settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -17,6 +21,10 @@ from files.services.assets import (
     active_files_for_user,
     get_owned_active_file_or_404,
     soft_delete_file,
+)
+from files.services.expiring_links import (
+    create_download_link_token,
+    resolve_download_link_token,
 )
 from files.services.metadata_cache import (
     get_cached_file_list,
@@ -100,6 +108,38 @@ class FileDetailView(AuthenticatedFileAPIView):
 
 class FileDownloadView(AuthenticatedFileAPIView):
     def get(self, request, file_id):
+        file_asset = get_owned_active_file_or_404(request.user, file_id)
+        return _stream_file_response(file_asset, disposition="attachment")
+
+
+class FileExpiringDownloadLinkView(AuthenticatedFileAPIView):
+    def post(self, request, file_id):
+        file_asset = get_owned_active_file_or_404(request.user, file_id)
+        ttl_seconds = settings.EXPIRING_DOWNLOAD_LINK_TTL_SECONDS
+        token = create_download_link_token(
+            file_id=file_asset.id,
+            user_id=request.user.id,
+        )
+        base_url = request.build_absolute_uri(request.path)
+        expires_at = timezone.now() + timedelta(seconds=ttl_seconds)
+
+        return Response(
+            {
+                "url": f"{base_url}?{urlencode({'token': token})}",
+                "expires_at": expires_at.isoformat(),
+                "expires_in_seconds": ttl_seconds,
+            }
+        )
+
+    def get(self, request, file_id):
+        payload = resolve_download_link_token(request.query_params.get("token", ""))
+
+        if not payload:
+            return _not_found_response()
+
+        if payload["file_id"] != str(file_id) or payload["user_id"] != str(request.user.id):
+            return _not_found_response()
+
         file_asset = get_owned_active_file_or_404(request.user, file_id)
         return _stream_file_response(file_asset, disposition="attachment")
 

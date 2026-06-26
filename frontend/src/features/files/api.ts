@@ -2,6 +2,7 @@ import type { AxiosProgressEvent } from "axios";
 
 import { apiClient } from "../../shared/api/client";
 import type {
+  ExpiringDownloadLink,
   FileAssetMetadata,
   UploadedFileAsset,
   UploadProgressHandler
@@ -54,6 +55,11 @@ export async function getFileDownload(id: string): Promise<Blob> {
   const response = await apiClient.get<Blob>(`/files/${id}/download/`, {
     responseType: "blob"
   });
+  return response.data;
+}
+
+export async function createExpiringDownloadLink(id: string): Promise<ExpiringDownloadLink> {
+  const response = await apiClient.post<ExpiringDownloadLink>(`/files/${id}/download-link/`);
   return response.data;
 }
 

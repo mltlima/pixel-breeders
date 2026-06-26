@@ -1,20 +1,24 @@
 import json
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core import signing
 from django.utils import timezone
 
 from files.models import FileAsset, FileVersion
 from files.services import storage
 from files.services import streaming
 from files.services import metadata_cache
+from files.services.expiring_links import DOWNLOAD_LINK_SALT
 from files import views as file_views
 from files.views import (
     AuthenticatedFileAPIView,
     FileCollectionView,
     FileDetailView,
     FileDownloadView,
+    FileExpiringDownloadLinkView,
     FilePreviewView,
 )
 
@@ -143,6 +147,7 @@ def test_file_views_share_authenticated_base_view():
         FileCollectionView,
         FileDetailView,
         FileDownloadView,
+        FileExpiringDownloadLinkView,
         FilePreviewView,
     ]:
         assert issubclass(view_class, AuthenticatedFileAPIView)
@@ -325,6 +330,209 @@ def test_download_returns_404_for_other_user_and_deleted_files(client, monkeypat
 
     for file_id in [other_asset.id, deleted_asset.id]:
         response = client.get(f"/api/files/{file_id}/download/", HTTP_HOST="localhost")
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not found."}
+
+    assert calls == []
+
+
+def get_download_link_token(response):
+    parsed_url = urlparse(response.json()["url"])
+    return parse_qs(parsed_url.query)["token"][0]
+
+
+def make_download_link_token(*, file_id, user_id, purpose="download"):
+    return signing.dumps(
+        {
+            "file_id": str(file_id),
+            "user_id": str(user_id),
+            "purpose": purpose,
+        },
+        salt=DOWNLOAD_LINK_SALT,
+    )
+
+
+def test_create_expiring_download_link_returns_safe_temporary_url(client, settings):
+    settings.EXPIRING_DOWNLOAD_LINK_TTL_SECONDS = 300
+    user = create_user()
+    asset = create_file_asset(user)
+    client.force_login(user)
+
+    response = client.post(f"/api/files/{asset.id}/download-link/", HTTP_HOST="localhost")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["expires_in_seconds"] == 300
+    assert data["expires_at"]
+    assert data["url"].startswith(
+        f"http://localhost/api/files/{asset.id}/download-link/?token="
+    )
+    assert_response_does_not_expose_storage(response, asset)
+
+    token = get_download_link_token(response)
+    payload = signing.loads(token, salt=DOWNLOAD_LINK_SALT)
+    assert payload == {
+        "file_id": str(asset.id),
+        "user_id": str(user.id),
+        "purpose": "download",
+    }
+
+
+def test_create_expiring_download_link_requires_authentication(client):
+    file_id = uuid4()
+
+    response = client.post(f"/api/files/{file_id}/download-link/", HTTP_HOST="localhost")
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "detail": "Authentication credentials were not provided.",
+    }
+
+
+def test_create_expiring_download_link_returns_404_for_unavailable_files(client):
+    user = create_user()
+    other_user = create_user("other@example.com")
+    other_asset = create_file_asset(other_user)
+    deleted_asset = create_file_asset(user, deleted=True, deleted_by=user)
+    client.force_login(user)
+
+    for file_id in [other_asset.id, deleted_asset.id, uuid4(), "not-a-uuid"]:
+        response = client.post(f"/api/files/{file_id}/download-link/", HTTP_HOST="localhost")
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Not found."}
+
+
+def test_expiring_download_link_streams_own_file(client, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user, name="report.pdf", mime_type="application/pdf")
+    calls, bodies = install_storage_stream(monkeypatch, content=b"linked-download")
+    client.force_login(user)
+    token = make_download_link_token(file_id=asset.id, user_id=user.id)
+
+    response = client.get(
+        f"/api/files/{asset.id}/download-link/",
+        {"token": token},
+        HTTP_HOST="localhost",
+    )
+
+    assert response.status_code == 200
+    assert response.streaming is True
+    assert b"".join(response.streaming_content) == b"linked-download"
+    assert calls == [asset.current_storage_key]
+    assert bodies[0].closed is True
+    assert response.headers["Content-Type"] == "application/pdf"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
+    assert "report.pdf" in response.headers["Content-Disposition"]
+
+
+def test_expiring_download_link_requires_authenticated_session(client):
+    user = create_user()
+    asset = create_file_asset(user)
+    token = make_download_link_token(file_id=asset.id, user_id=user.id)
+
+    response = client.get(
+        f"/api/files/{asset.id}/download-link/",
+        {"token": token},
+        HTTP_HOST="localhost",
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "detail": "Authentication credentials were not provided.",
+    }
+
+
+def test_expiring_download_link_returns_404_for_wrong_authenticated_user(client, monkeypatch):
+    user = create_user()
+    other_user = create_user("other@example.com")
+    asset = create_file_asset(user)
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(other_user)
+    token = make_download_link_token(file_id=asset.id, user_id=user.id)
+
+    response = client.get(
+        f"/api/files/{asset.id}/download-link/",
+        {"token": token},
+        HTTP_HOST="localhost",
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not found."}
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "token_factory",
+    [
+        lambda asset, user: "not-a-valid-token",
+        lambda asset, user: make_download_link_token(
+            file_id=asset.id,
+            user_id=user.id,
+            purpose="preview",
+        ),
+        lambda asset, user: make_download_link_token(file_id=uuid4(), user_id=user.id),
+        lambda asset, user: make_download_link_token(file_id=asset.id, user_id=999999),
+    ],
+)
+def test_expiring_download_link_returns_404_for_invalid_tokens(
+    client,
+    monkeypatch,
+    token_factory,
+):
+    user = create_user()
+    asset = create_file_asset(user)
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(user)
+
+    response = client.get(
+        f"/api/files/{asset.id}/download-link/",
+        {"token": token_factory(asset, user)},
+        HTTP_HOST="localhost",
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not found."}
+    assert calls == []
+
+
+def test_expiring_download_link_returns_404_for_expired_token(client, settings, monkeypatch):
+    user = create_user()
+    asset = create_file_asset(user)
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(user)
+    token = make_download_link_token(file_id=asset.id, user_id=user.id)
+    settings.EXPIRING_DOWNLOAD_LINK_TTL_SECONDS = -1
+
+    response = client.get(
+        f"/api/files/{asset.id}/download-link/",
+        {"token": token},
+        HTTP_HOST="localhost",
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not found."}
+    assert calls == []
+
+
+def test_expiring_download_link_returns_404_for_deleted_and_missing_files(
+    client,
+    monkeypatch,
+):
+    user = create_user()
+    deleted_asset = create_file_asset(user, deleted=True, deleted_by=user)
+    missing_file_id = uuid4()
+    calls, _bodies = install_storage_stream(monkeypatch)
+    client.force_login(user)
+
+    for file_id in [deleted_asset.id, missing_file_id]:
+        token = make_download_link_token(file_id=file_id, user_id=user.id)
+        response = client.get(
+            f"/api/files/{file_id}/download-link/",
+            {"token": token},
+            HTTP_HOST="localhost",
+        )
 
         assert response.status_code == 404
         assert response.json() == {"detail": "Not found."}

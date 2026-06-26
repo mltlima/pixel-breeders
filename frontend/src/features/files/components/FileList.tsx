@@ -8,10 +8,12 @@ import { FileActions } from "./FileActions";
 import { FileIcon } from "./FileIcon";
 
 type FileListProps = {
+  copyingLinkFileId?: string;
   downloadingFileId?: string;
   files: FileAssetMetadata[];
   isError: boolean;
   isLoading: boolean;
+  onCopyLink: (file: FileAssetMetadata) => void;
   onDelete: (file: FileAssetMetadata) => void;
   onDownload: (file: FileAssetMetadata) => void;
   onPreview: (file: FileAssetMetadata) => void;
@@ -19,10 +21,12 @@ type FileListProps = {
 };
 
 export function FileList({
+  copyingLinkFileId,
   downloadingFileId,
   files,
   isError,
   isLoading,
+  onCopyLink,
   onDelete,
   onDownload,
   onPreview,
@@ -93,8 +97,10 @@ export function FileList({
                 <td>{formatDate(file.uploaded_at)}</td>
                 <td>
                   <FileActions
+                    copyingLinkFileId={copyingLinkFileId}
                     downloadingFileId={downloadingFileId}
                     file={file}
+                    onCopyLink={onCopyLink}
                     onDelete={onDelete}
                     onDownload={onDownload}
                     onPreview={onPreview}

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
+  createExpiringDownloadLink,
   deleteFile,
   downloadFile,
   filesKeys,
@@ -48,6 +49,12 @@ export function useFilePreviewQuery(fileId: string | null) {
 export function useDownloadFileMutation() {
   return useMutation({
     mutationFn: (file: FileAssetMetadata) => downloadFile(file)
+  });
+}
+
+export function useCreateExpiringDownloadLinkMutation() {
+  return useMutation({
+    mutationFn: (fileId: string) => createExpiringDownloadLink(fileId)
   });
 }
 
