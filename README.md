@@ -1,27 +1,19 @@
 # Pixel Breeders File Manager
 
-Backend foundation for the Pixel Breeders File Manager technical assessment.
+Full-stack file manager built for the Pixel Breeders Junior Web Development technical assessment.
 
-## Phase 6 Status
+Users can register, sign in, keep a browser session, upload files to private MinIO storage, list only their own files, preview supported files, download through the backend, and soft-delete their own files.
 
-This repository currently contains:
+## Stack
 
-- Docker Compose services for Django, placeholder frontend, PostgreSQL, Redis, MinIO, and MinIO bucket setup.
-- A Django 5.2 backend with Django REST Framework.
-- PostgreSQL configured from `DATABASE_URL`.
-- A custom email-based user model configured as `AUTH_USER_MODEL = "accounts.User"`.
-- A public backend health endpoint at `GET /api/health/`.
-- Session-based authentication endpoints under `/api/auth/`.
-- CSRF protection for unsafe auth methods.
-- CORS credentials configuration for a future React frontend at `http://localhost:5173`.
-- A private MinIO/S3-compatible storage service abstraction in the Django backend.
-- UUID-based object key generation that never uses original filenames as storage paths.
-- File metadata models for uploaded assets and versions.
-- Authenticated validated upload endpoint at `POST /api/files/`.
-- Authenticated file list, detail, streaming download, inline preview, and soft delete endpoints under `/api/files/`.
-- Backend tests using pytest and pytest-django.
-
-Redis caching, React, and frontend screens are intentionally deferred to later phases.
+| Layer | Technology |
+| --- | --- |
+| Frontend | React, TypeScript, Vite, React Router, TanStack Query, Axios, React Hook Form, Zod |
+| Backend | Python, Django 5.2, Django REST Framework |
+| Database | PostgreSQL |
+| Object storage | MinIO, S3-compatible API through boto3 |
+| Infrastructure | Docker Compose |
+| Tests | pytest, pytest-django, Vitest, Testing Library |
 
 ## Quick Start
 
@@ -30,287 +22,282 @@ Prerequisites:
 - Docker Desktop or a running Docker daemon.
 - Docker Compose v2.
 
-Create a local environment file from the safe development example:
+Create the local environment file:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Validate the Compose configuration:
-
-```powershell
-docker compose config
-```
-
-Start the infrastructure:
+Start the full application:
 
 ```powershell
 docker compose up --build
 ```
 
-Start the backend, PostgreSQL, and MinIO services needed for file workflows:
+For a completely clean local run, including fresh Docker volumes, database data, and MinIO objects:
 
 ```powershell
-docker compose up --build backend postgres minio minio-init
+docker compose down -v
+Copy-Item .env.example .env -Force
+docker compose up --build
 ```
 
-Run migrations:
+Open the frontend:
 
-```powershell
-docker compose run --rm backend python manage.py migrate
+```text
+http://localhost:5173
 ```
 
-Run backend tests:
+Useful local URLs:
 
-```powershell
-docker compose run --rm backend pytest
+- Frontend: `http://localhost:5173`
+- Backend healthcheck: `http://localhost:8000/api/health/`
+- MinIO console: `http://localhost:9001`
+
+The app has no required seed command. Create users from the register screen and upload files through the dashboard.
+
+## Architecture
+
+```text
+Browser
+  |
+  | React + Axios
+  | withCredentials=true
+  | X-CSRFToken on unsafe requests
+  v
+Django REST API
+  |-- session auth + CSRF
+  |-- ownership checks
+  |-- upload validation
+  |-- streaming preview/download
+  |
+  +--> PostgreSQL
+  |      users, file assets, file versions, soft-delete metadata
+  |
+  +--> MinIO private bucket
+         UUID-based object keys, no public bucket access
 ```
 
-Run the optional MinIO storage integration smoke test:
+Docker Compose services:
+
+| Service | Purpose | Local Port |
+| --- | --- | --- |
+| `frontend` | Vite React app | `5173` |
+| `backend` | Django REST API | `8000` |
+| `postgres` | PostgreSQL database | `5432` |
+| `minio` | Private object storage | API `9000`, console `9001` |
+| `minio-init` | Creates the private bucket automatically | none |
+| `redis` | Reserved for postponed cache bonus | `6379` |
+
+`backend` waits for healthy PostgreSQL and successful MinIO bucket initialization before starting. The MinIO bucket is created from `MINIO_BUCKET_NAME` and anonymous access is disabled with `mc anonymous set none`.
+
+## Environment
+
+`.env.example` contains safe local development defaults. Copy it to `.env` for local runs. `.env` is ignored by Git and must not be committed.
+
+Important variables:
+
+- `VITE_API_BASE_URL`: frontend API base URL, default `http://localhost:8000/api`
+- `DATABASE_URL`: PostgreSQL connection used by Django
+- `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`
+- `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`
+- `MINIO_ENDPOINT_URL`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`, `MINIO_USE_SSL`
+- `MAX_UPLOAD_SIZE_MB`
+
+For local development, CORS and CSRF trusted origins are set to `http://localhost:5173`. Do not use wildcard CORS origins with credentialed session cookies.
+
+## Implemented Features
+
+- Email/password registration and login.
+- Persistent browser session with Django session cookies.
+- Logout and authenticated `/me` session hydration.
+- Protected React routes.
+- File upload through the frontend with progress feedback.
+- Client-side and backend validation for:
+  - max size: 10MB
+  - allowed types: `.png`, `.jpg`, `.pdf`, `.txt`
+  - MIME type and basic content signature checks
+- File list showing original filename, type, size, and upload date.
+- File detail/preview modal.
+- PNG/JPG image preview.
+- PDF inline preview.
+- TXT preview.
+- Streaming download through the Django backend.
+- Delete confirmation and backend soft delete.
+- Per-user ownership checks for list, detail, preview, download, and delete.
+- Private MinIO bucket with UUID-based storage keys.
+- Backend and frontend tests.
+- Docker Compose one-command local run.
+
+## Not Implemented / Postponed
+
+These bonus items were intentionally postponed to keep the required full-stack assessment polished and explainable:
+
+- File version upload/history UI and API expansion beyond the current internal `FileVersion` model.
+- Expiring download/access links.
+- Redis cache integration.
+- Production deploy.
+- Public share links.
+- Virus scanning.
+
+## API Summary
+
+Base URL: `/api`.
+
+Authentication:
+
+```http
+GET  /auth/csrf/
+POST /auth/register/
+POST /auth/login/
+POST /auth/logout/
+GET  /auth/me/
+```
+
+Files:
+
+```http
+GET    /files/
+POST   /files/
+GET    /files/{id}/
+GET    /files/{id}/download/
+GET    /files/{id}/preview/
+DELETE /files/{id}/
+```
+
+Upload uses `multipart/form-data` with a single `file` field. File responses expose user-facing metadata only.
+
+Storage keys and user ownership are persisted internally, but storage keys are not exposed through API responses to avoid leaking private storage implementation details.
+
+Cross-user, missing, invalid, and deleted files return `404` where possible to avoid leaking whether another user's file exists.
+
+## Security Decisions
+
+- Auth uses Django session cookies, not JWT.
+- No auth token is stored in `localStorage` or `sessionStorage`.
+- Axios uses `withCredentials: true` so browser cookies are sent to the API.
+- Unsafe requests send `X-CSRFToken`.
+- CSRF tokens are read from cookies at request time; the frontend does not keep a stale token in React state.
+- Original filenames are stored as metadata only and are never used as storage paths.
+- MinIO object keys are UUID-based.
+- The MinIO bucket remains private; downloads and previews go through Django.
+- File ownership is checked inside backend queries before detail, preview, download, and delete.
+- Uploads are validated on both frontend and backend.
+- Deletes are soft deletes with `deleted_at` and `deleted_by` metadata.
+- Passwords use Django's standard password hashing.
+
+## Development Commands
+
+Validate Compose:
 
 ```powershell
-docker compose up -d minio minio-init
+docker compose config
+```
+
+Start everything:
+
+```powershell
+docker compose up --build
+```
+
+Backend checks:
+
+```powershell
+docker compose exec backend python manage.py check
+docker compose exec backend python manage.py makemigrations --check --dry-run
+docker compose exec backend pytest
+```
+
+Frontend checks:
+
+```powershell
+docker compose exec frontend npm run test
+docker compose exec frontend npm run build
+```
+
+Frontend combined check:
+
+```powershell
+docker compose exec frontend npm run check
+```
+
+Optional MinIO storage smoke test:
+
+```powershell
 docker compose run --rm -e RUN_MINIO_STORAGE_INTEGRATION=1 backend pytest files/tests/test_storage_integration.py -m integration
 ```
 
-Check the backend health endpoint:
-
-```powershell
-curl.exe http://localhost:8000/api/health/
-```
-
-In another terminal, inspect the services:
-
-```powershell
-docker compose ps
-docker compose logs minio-init
-```
-
-Stop the stack:
+Stop containers:
 
 ```powershell
 docker compose down
 ```
 
-## Services
+## Manual QA Checklist
 
-| Service | Purpose | Local Port |
-| --- | --- | --- |
-| `backend` | Django REST backend | `8000` |
-| `frontend` | Placeholder container for future React app work | Reserved `5173` |
-| `postgres` | PostgreSQL database | `5432` |
-| `redis` | Redis cache | `6379` |
-| `minio` | Private S3-compatible object storage | API `9000`, console `9001` |
-| `minio-init` | Creates the private MinIO bucket automatically | none |
+Use this before submitting:
 
-The MinIO bucket is created from `MINIO_BUCKET_NAME` and anonymous access is disabled with `mc anonymous set none`.
+- `docker compose up --build` starts the full stack.
+- Register a new user.
+- Refresh the browser and confirm the session persists.
+- Logout, then login again.
+- Upload PNG, JPG, PDF, and TXT files.
+- Confirm upload progress and success messages.
+- Confirm uploaded files appear in the list.
+- Preview PNG/JPG/PDF/TXT.
+- Download a file and confirm it opens.
+- Delete a file and confirm it disappears from the list.
+- Try an unsupported file type such as `.exe`.
+- Try a file larger than 10MB.
+- Create a second user and confirm the first user's files are not visible.
+- Confirm browser storage does not contain JWT/localStorage auth tokens.
+- Confirm unsafe API requests include `X-CSRFToken`.
+- Confirm API responses do not expose storage keys.
 
-## Environment
+## Troubleshooting
 
-`.env.example` contains safe local development defaults only. Copy it to `.env` for local runs. The `.env` file is ignored by Git and must not be committed.
+Port already in use:
 
-If any default port is already in use, edit `.env` locally before starting Compose.
+- Change `BACKEND_PORT`, `FRONTEND_PORT`, `POSTGRES_PORT`, `MINIO_API_PORT`, or `MINIO_CONSOLE_PORT` in `.env`.
 
-The backend requires:
+CSRF errors:
 
-- `DJANGO_SECRET_KEY`
-- `DJANGO_DEBUG`
-- `DJANGO_ALLOWED_HOSTS`
-- `DATABASE_URL`
-- `CORS_ALLOWED_ORIGINS`
-- `CSRF_TRUSTED_ORIGINS`
-- `MINIO_ENDPOINT_URL`
-- `MINIO_ACCESS_KEY`
-- `MINIO_SECRET_KEY`
-- `MINIO_BUCKET_NAME`
-- `MINIO_USE_SSL`
-- `MAX_UPLOAD_SIZE_MB`
+- Confirm the frontend is opened from `http://localhost:5173`.
+- Confirm `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` match the frontend origin.
+- After login/register, Django may rotate the CSRF token; the frontend reads the current cookie before unsafe requests.
 
-`DATABASE_URL` is the only database configuration source. There is no SQLite fallback.
+Upload fails:
 
-For local development, `.env.example` sets `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` to `http://localhost:5173`. Do not use wildcard CORS origins with credentialed session cookies.
+- Confirm MinIO is healthy with `docker compose ps`.
+- Check `docker compose logs minio-init` and confirm the bucket is private and initialized.
+- Confirm file type and size match the allowed rules.
 
-## Backend API
+Database issues:
 
-### Health
+- Confirm `DATABASE_URL` points to the Compose `postgres` service.
+- Run `docker compose logs postgres`.
 
-```http
-GET /api/health/
-```
-
-Response:
-
-```json
-{
-  "status": "ok",
-  "service": "backend"
-}
-```
-
-The health endpoint is public and does not depend on PostgreSQL, Redis, or MinIO.
-
-### Authentication
-
-Authentication uses Django sessions with an HttpOnly `sessionid` cookie and CSRF protection. Browser clients should first call the CSRF endpoint, then send `X-CSRFToken` on unsafe requests while preserving cookies.
-
-```http
-GET /api/auth/csrf/
-POST /api/auth/register/
-POST /api/auth/login/
-POST /api/auth/logout/
-GET /api/auth/me/
-```
-
-Register and login accept JSON bodies:
-
-```json
-{
-  "email": "person@example.com",
-  "password": "strong-passphrase-123"
-}
-```
-
-Authenticated user responses expose only:
-
-```json
-{
-  "id": 1,
-  "email": "person@example.com"
-}
-```
-
-Invalid login attempts return a generic error. Password hashes, staff flags, permissions, groups, and tokens are never returned.
-
-### Files
-
-File endpoints require an authenticated Django session. Unsafe browser requests also require CSRF protection. Upload requests must use `multipart/form-data` with a single `file` field.
-
-```http
-GET /api/files/
-POST /api/files/
-GET /api/files/{id}/
-GET /api/files/{id}/download/
-GET /api/files/{id}/preview/
-DELETE /api/files/{id}/
-```
-
-Successful uploads return metadata for the created file and its first version:
-
-```json
-{
-  "id": "file-asset-uuid",
-  "original_filename": "report.pdf",
-  "mime_type": "application/pdf",
-  "size": 12345,
-  "current_version_number": 1,
-  "uploaded_at": "2026-06-25T00:00:00Z",
-  "updated_at": "2026-06-25T00:00:00Z",
-  "version": {
-    "id": "file-version-uuid",
-    "version_number": 1,
-    "mime_type": "application/pdf",
-    "size": 12345,
-    "uploaded_at": "2026-06-25T00:00:00Z",
-    "checksum_sha256": "sha256-hex"
-  }
-}
-```
-
-The upload API accepts `.png`, `.jpg`, `.pdf`, and `.txt` files up to `MAX_UPLOAD_SIZE_MB` and performs extension, MIME, empty-file, size, and basic content-signature checks. Responses never expose MinIO credentials, bucket URLs, public URLs, or internal storage keys.
-
-Storage keys and user ownership are persisted internally, but storage keys are not exposed through API responses to avoid leaking private storage implementation details.
-
-File list and detail responses expose metadata only:
-
-```json
-{
-  "id": "file-asset-uuid",
-  "original_filename": "report.pdf",
-  "mime_type": "application/pdf",
-  "size": 12345,
-  "current_version_number": 1,
-  "uploaded_at": "2026-06-25T00:00:00Z",
-  "updated_at": "2026-06-25T00:00:00Z"
-}
-```
-
-`GET /api/files/` returns a JSON array of the current user's non-deleted files. `GET /api/files/{id}/` returns one owned, non-deleted file or `404`.
-
-`GET /api/files/{id}/download/` streams the current version through Django with `Content-Disposition: attachment`. `GET /api/files/{id}/preview/` streams supported PNG, JPG, PDF, and TXT files inline with `Content-Disposition: inline`. Unsupported preview types return `415`.
-
-`DELETE /api/files/{id}/` soft-deletes the current user's file and returns `204 No Content`. Deleted files are hidden from list/detail/download/preview/delete. Cross-user, missing, and deleted files return `404` where possible to avoid leaking existence.
-
-## Backend Storage Service
-
-The backend contains an internal storage abstraction at `files.services.storage`.
-It builds S3-compatible clients lazily, reads MinIO settings from environment
-variables, and exposes helpers for bucket access checks, UUID-based key
-generation, object upload, streaming reads, deletion, and metadata reads.
-
-The file endpoints use this storage service internally. The MinIO bucket
-remains private, downloads and previews stream through Django, and this phase
-does not generate presigned URLs.
-
-## Backend Development Commands
-
-Build the backend image:
+Clean local generated files:
 
 ```powershell
-docker compose build backend
+docker compose down
+Remove-Item -Recurse -Force frontend\dist -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force backend\.pytest_cache -ErrorAction SilentlyContinue
 ```
 
-Create migrations after model changes:
+## AI Usage
 
-```powershell
-docker compose run --rm backend python manage.py makemigrations
-```
+AI assistance was used as a development aid for planning, implementation review, documentation structure, and validation checklists. The final code and technical decisions were reviewed and validated locally through Docker, backend tests, frontend tests, production build, and manual end-to-end workflows.
 
-Check for missing migrations:
+## Interview Notes
 
-```powershell
-docker compose run --rm backend python manage.py makemigrations --check --dry-run
-```
+Be ready to explain:
 
-Apply migrations:
-
-```powershell
-docker compose run --rm backend python manage.py migrate
-```
-
-Run Django checks:
-
-```powershell
-docker compose run --rm backend python manage.py check
-```
-
-Run tests:
-
-```powershell
-docker compose run --rm backend pytest
-```
-
-Run only storage tests:
-
-```powershell
-docker compose run --rm backend pytest files/tests
-```
-
-## Current Limitations
-
-- File upload, listing, detail, streaming download, inline preview, and soft delete exist.
-- Version upload/history and expiring access URLs do not yet exist.
-- No Redis cache integration yet.
-- No React application yet.
-
-## Image Versions
-
-Current development image versions:
-
-- `postgres:16.14-alpine`
-- `redis:7.4.9-alpine`
-- `minio/minio:RELEASE.2025-09-07T16-13-09Z`
-- `minio/mc:RELEASE.2025-08-13T08-35-41Z`
-- `python:3.12-slim`
-- `alpine:3.20.10` for the frontend placeholder
-
-These can be updated after validation if a later phase needs a newer runtime.
+- Why session auth with CSRF was chosen instead of JWT/localStorage.
+- How CSRF works with Axios and cookies.
+- How per-user ownership checks prevent cross-user file access.
+- Why original filenames are not used in storage keys.
+- How MinIO is kept private while the backend streams downloads/previews.
+- How upload validation works on frontend and backend.
+- Why soft delete is useful for auditability.
+- Which bonus features were postponed and why.

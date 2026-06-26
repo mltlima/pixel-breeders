@@ -7,6 +7,10 @@ export function getStatusCode(error: unknown): number | undefined {
 export function getFileErrorMessage(error: unknown): string {
   const status = getStatusCode(error);
 
+  if (status === 401) {
+    return "Your session expired. Please sign in again.";
+  }
+
   if (status === 404) {
     return "File not found or no longer available.";
   }
